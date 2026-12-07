@@ -14,8 +14,9 @@ var defaultEmailSettings = {
 
 var defaultSmsTemplate = 'Your code: {{ code }} (it will expire in {{ expireDescription }})';
 
-// Default expire timeout 2 days
-var defaultExpireTimeout = 2880;
+// The API caps verification codes at 10 minutes, whatever is saved here
+var defaultExpireTimeout = 10;
+var maxExpireTimeout = 10;
 var dataSource;
 
 var emailProvider;
@@ -69,38 +70,23 @@ function selectDataSource(ds) {
   Fliplet.Widget.autosize();
 }
 
-// Converts minutes to hours or days or weeks
-function setReadableExpirePeriod(value) {
-  var timeInterval = '1';
+function clampExpireTimeout(value) {
+  var minutes = parseInt(value, 10);
 
-  if (value % 60 === 0 && value > 0) {
-    // Converts to hours
-    value = value / 60;
-    timeInterval = '60';
-
-    if (value % 24 === 0) {
-      // Converts to days
-      value = value / 24;
-      timeInterval = '1440';
-
-      if (value % 7 === 0) {
-        // Converts to weeks
-        value = value / 7;
-        timeInterval = '10080';
-      }
-    }
+  if (!minutes || minutes < 1) {
+    return defaultExpireTimeout;
   }
 
-  $('#expire-timeout').val(value);
-  $('#time-value').val(timeInterval);
+  return Math.min(minutes, maxExpireTimeout);
 }
 
-// Converts time to minutes depending on selected hours or days or weeks
-function convertTimeToMinutes() {
-  var inputValue = $('#expire-timeout').val();
-  var selectValue = $('#time-value').val();
+function setReadableExpirePeriod(value) {
+  $('#expire-timeout').val(clampExpireTimeout(value));
+  $('#time-value').val('1');
+}
 
-  return inputValue * selectValue;
+function convertTimeToMinutes() {
+  return clampExpireTimeout($('#expire-timeout').val());
 }
 
 var dsQueryData = {};
@@ -170,15 +156,16 @@ dsQueryProvider.then(function onForwardDsQueryProvider(result) {
 
   var validation = (dataSource.definition && dataSource.definition.validation) ? dataSource.definition.validation : {};
 
-  // Let's update only the selected verification type on the datasurce settings
+  // Let's update only the selected verification type on the datasurce settings,
+  // keeping what this screen doesn't show (e.g. allowedCountries, whitelistedOnly)
   switch (data.type) {
     case 'sms':
-      validation.sms = {
+      validation.sms = Object.assign({}, validation.sms, {
         toColumn: result.data.columns.smsTo,
         matchColumn: result.data.columns.smsMatch,
         template: $('#sms-template').val(),
         expire: convertTimeToMinutes()
-      };
+      });
       break;
 
     case 'email':
@@ -193,25 +180,23 @@ dsQueryProvider.then(function onForwardDsQueryProvider(result) {
         });
       }
 
-      validation.email = {
+      validation.email = Object.assign({}, validation.email, {
         toColumn: result.data.columns.emailMatch,
         matchColumn: result.data.columns.emailMatch,
         template: validation.email ? validation.email.template : defaultEmailSettings,
         expire: convertTimeToMinutes(),
         domain: domain,
         domains: domains
-      };
+      });
       break;
     default:
       break;
   }
 
-  // Update data source definitions
+  // The API replaces the whole definition, so send back the rest of it too
   var options = {
     id: result.data.dataSourceId,
-    definition: {
-      validation: validation
-    }
+    definition: Object.assign({}, dataSource.definition, { validation: validation })
   };
 
   Fliplet.DataSources.update(options)
