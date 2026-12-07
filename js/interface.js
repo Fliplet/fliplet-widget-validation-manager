@@ -159,12 +159,13 @@ dsQueryProvider.then(function onForwardDsQueryProvider(result) {
   // Let's update only the selected verification type on the datasurce settings
   switch (data.type) {
     case 'sms':
-      validation.sms = {
+      // Keep settings this screen doesn't show, such as allowedCountries
+      validation.sms = Object.assign({}, validation.sms, {
         toColumn: result.data.columns.smsTo,
         matchColumn: result.data.columns.smsMatch,
         template: $('#sms-template').val(),
         expire: convertTimeToMinutes()
-      };
+      });
       break;
 
     case 'email':
@@ -192,12 +193,10 @@ dsQueryProvider.then(function onForwardDsQueryProvider(result) {
       break;
   }
 
-  // Update data source definitions
+  // The API replaces the whole definition, so send back the rest of it too
   var options = {
     id: result.data.dataSourceId,
-    definition: {
-      validation: validation
-    }
+    definition: Object.assign({}, dataSource.definition, { validation: validation })
   };
 
   Fliplet.DataSources.update(options)
