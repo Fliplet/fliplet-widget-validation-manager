@@ -156,10 +156,10 @@ dsQueryProvider.then(function onForwardDsQueryProvider(result) {
 
   var validation = (dataSource.definition && dataSource.definition.validation) ? dataSource.definition.validation : {};
 
-  // Let's update only the selected verification type on the datasurce settings
+  // Let's update only the selected verification type on the datasurce settings,
+  // keeping what this screen doesn't show (e.g. allowedCountries, whitelistedOnly)
   switch (data.type) {
     case 'sms':
-      // Keep settings this screen doesn't show, such as allowedCountries
       validation.sms = Object.assign({}, validation.sms, {
         toColumn: result.data.columns.smsTo,
         matchColumn: result.data.columns.smsMatch,
@@ -180,14 +180,14 @@ dsQueryProvider.then(function onForwardDsQueryProvider(result) {
         });
       }
 
-      validation.email = {
+      validation.email = Object.assign({}, validation.email, {
         toColumn: result.data.columns.emailMatch,
         matchColumn: result.data.columns.emailMatch,
         template: validation.email ? validation.email.template : defaultEmailSettings,
         expire: convertTimeToMinutes(),
         domain: domain,
         domains: domains
-      };
+      });
       break;
     default:
       break;
