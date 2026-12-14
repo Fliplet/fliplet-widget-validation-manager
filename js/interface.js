@@ -19,6 +19,7 @@ var defaultExpireTimeout = 10;
 var maxExpireTimeout = 10;
 var dataSource;
 var emailTemplateChanged = false;
+var expireTimeoutToSave;
 
 var emailProvider;
 
@@ -47,6 +48,10 @@ Fliplet.Widget.onSaveRequest(function() {
   if (!validateExpireTimeout()) {
     return;
   }
+
+  // Checked here because the data source provider closes once it has saved,
+  // so the save can't be stopped and retried after that
+  expireTimeoutToSave = getExpireTimeout();
 
   return dsQueryProvider.forwardSaveRequest();
 });
@@ -111,12 +116,15 @@ function toggleExpireTimeoutError(show) {
   Fliplet.Widget.autosize();
 }
 
-function blockSaveForExpireTimeout() {
-  toggleExpireTimeoutError(true);
-
+function resetSaveButtonLabel() {
   if (typeof Fliplet.Widget.resetSaveButtonLabel === 'function') {
     Fliplet.Widget.resetSaveButtonLabel();
   }
+}
+
+function blockSaveForExpireTimeout() {
+  toggleExpireTimeoutError(true);
+  resetSaveButtonLabel();
 }
 
 function validateExpireTimeout() {
@@ -196,13 +204,7 @@ dsQueryProvider.then(function onForwardDsQueryProvider(result) {
     Fliplet.Widget.save();
   }
 
-  var expire = getExpireTimeout();
-
-  if (expire === null) {
-    blockSaveForExpireTimeout();
-
-    return;
-  }
+  var expire = expireTimeoutToSave;
 
   // Merge into the definition as it is now, not as it was when this screen opened,
   // so settings saved elsewhere in the meantime are kept
@@ -266,7 +268,17 @@ dsQueryProvider.then(function onForwardDsQueryProvider(result) {
       data.dataSourceQuery = result.data;
 
       // Save
-      Fliplet.Widget.save(data);
+      return Fliplet.Widget.save(data);
+    })
+    .catch(function(error) {
+      var fallbackMessage = 'Your settings could not be saved.';
+
+      // The data source provider has closed by now, so saving again needs the settings reopened
+      Fliplet.Modal.alert({
+        message: (Fliplet.parseError(error, fallbackMessage) || fallbackMessage) + ' Close and reopen these settings to try again.'
+      });
+
+      resetSaveButtonLabel();
     });
 });
 
