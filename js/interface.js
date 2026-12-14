@@ -111,12 +111,24 @@ function toggleExpireTimeoutError(show) {
   Fliplet.Widget.autosize();
 }
 
+function blockSaveForExpireTimeout() {
+  toggleExpireTimeoutError(true);
+
+  if (typeof Fliplet.Widget.resetSaveButtonLabel === 'function') {
+    Fliplet.Widget.resetSaveButtonLabel();
+  }
+}
+
 function validateExpireTimeout() {
-  var isValid = getExpireTimeout() !== null;
+  if (getExpireTimeout() === null) {
+    blockSaveForExpireTimeout();
 
-  toggleExpireTimeoutError(!isValid);
+    return false;
+  }
 
-  return isValid;
+  toggleExpireTimeoutError(false);
+
+  return true;
 }
 
 var dsQueryData = {};
@@ -187,7 +199,7 @@ dsQueryProvider.then(function onForwardDsQueryProvider(result) {
   var expire = getExpireTimeout();
 
   if (expire === null) {
-    toggleExpireTimeoutError(true);
+    blockSaveForExpireTimeout();
 
     return;
   }
