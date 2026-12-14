@@ -18,6 +18,7 @@ var defaultSmsTemplate = 'Your code: {{ code }} (it will expire in {{ expireDesc
 var defaultExpireTimeout = 10;
 var maxExpireTimeout = 10;
 var dataSource;
+var emailTemplateChanged = false;
 
 var emailProvider;
 
@@ -43,6 +44,10 @@ Fliplet.Widget.onSaveRequest(function() {
     return emailProvider.forwardSaveRequest();
   }
 
+  if (!validateExpireTimeout()) {
+    return;
+  }
+
   return dsQueryProvider.forwardSaveRequest();
 });
 
@@ -50,14 +55,15 @@ Fliplet.Widget.onSaveRequest(function() {
 
 function selectDataSource(ds) {
   dataSource = ds;
+  emailTemplateChanged = false;
 
   var sms = dataSource.definition && dataSource.definition.validation && dataSource.definition.validation.sms || {};
   var email = dataSource.definition && dataSource.definition.validation && dataSource.definition.validation.email || {};
 
   if (data.type === 'email') {
-    setReadableExpirePeriod(email.expire || defaultExpireTimeout);
+    setExpireTimeout(email.expire || defaultExpireTimeout);
   } else if (data.type === 'sms') {
-    setReadableExpirePeriod(sms.expire || defaultExpireTimeout);
+    setExpireTimeout(sms.expire || defaultExpireTimeout);
   }
 
   $('#sms-template').val(sms.template || defaultSmsTemplate);
@@ -80,13 +86,37 @@ function clampExpireTimeout(value) {
   return Math.min(minutes, maxExpireTimeout);
 }
 
-function setReadableExpirePeriod(value) {
+// Older settings can hold longer periods (e.g. 2880), shown as the 10-minute cap
+function setExpireTimeout(value) {
   $('#expire-timeout').val(clampExpireTimeout(value));
-  $('#time-value').val('1');
+  toggleExpireTimeoutError(false);
 }
 
-function convertTimeToMinutes() {
-  return clampExpireTimeout($('#expire-timeout').val());
+// Returns the minutes typed, or null unless it is a whole number from 1 to 10
+function getExpireTimeout() {
+  var value = String($('#expire-timeout').val() || '').trim();
+
+  if (!/^\d+$/.test(value)) {
+    return null;
+  }
+
+  var minutes = parseInt(value, 10);
+
+  return minutes >= 1 && minutes <= maxExpireTimeout ? minutes : null;
+}
+
+function toggleExpireTimeoutError(show) {
+  $expireTimeoutSettings.toggleClass('has-error', show);
+  $('.expire-timeout-error').toggleClass('hidden', !show);
+  Fliplet.Widget.autosize();
+}
+
+function validateExpireTimeout() {
+  var isValid = getExpireTimeout() !== null;
+
+  toggleExpireTimeoutError(!isValid);
+
+  return isValid;
 }
 
 var dsQueryData = {};
@@ -154,52 +184,72 @@ dsQueryProvider.then(function onForwardDsQueryProvider(result) {
     Fliplet.Widget.save();
   }
 
-  var validation = (dataSource.definition && dataSource.definition.validation) ? dataSource.definition.validation : {};
+  var expire = getExpireTimeout();
 
-  // Let's update only the selected verification type on the datasurce settings,
-  // keeping what this screen doesn't show (e.g. allowedCountries, whitelistedOnly)
-  switch (data.type) {
-    case 'sms':
-      validation.sms = Object.assign({}, validation.sms, {
-        toColumn: result.data.columns.smsTo,
-        matchColumn: result.data.columns.smsMatch,
-        template: $('#sms-template').val(),
-        expire: convertTimeToMinutes()
-      });
-      break;
+  if (expire === null) {
+    toggleExpireTimeoutError(true);
 
-    case 'email':
-      // Domains should be comma separated
-      var domains = [];
-      var domain = !data.isPublicApp ? $('#email-domain').is(':checked') : false;
-      var domainsString = !data.isPublicApp ? $('#email-domains').val().trim() : '';
-
-      if (domainsString) {
-        domains = domainsString.split(',').map(function(domain) {
-          return domain.trim();
-        });
-      }
-
-      validation.email = Object.assign({}, validation.email, {
-        toColumn: result.data.columns.emailMatch,
-        matchColumn: result.data.columns.emailMatch,
-        template: validation.email ? validation.email.template : defaultEmailSettings,
-        expire: convertTimeToMinutes(),
-        domain: domain,
-        domains: domains
-      });
-      break;
-    default:
-      break;
+    return;
   }
 
-  // The API replaces the whole definition, so send back the rest of it too
-  var options = {
-    id: result.data.dataSourceId,
-    definition: Object.assign({}, dataSource.definition, { validation: validation })
-  };
+  // Merge into the definition as it is now, not as it was when this screen opened,
+  // so settings saved elsewhere in the meantime are kept
+  Fliplet.DataSources.getById(result.data.dataSourceId, { cache: false, attributes: 'definition' })
+    .then(function(freshDataSource) {
+      var definition = freshDataSource.definition || {};
+      var validation = definition.validation || {};
 
-  Fliplet.DataSources.update(options)
+      // Let's update only the selected verification type on the datasurce settings,
+      // keeping what this screen doesn't show (e.g. allowedCountries, whitelistedOnly)
+      switch (data.type) {
+        case 'sms':
+          validation.sms = Object.assign({}, validation.sms, {
+            toColumn: result.data.columns.smsTo,
+            matchColumn: result.data.columns.smsMatch,
+            template: $('#sms-template').val(),
+            expire: expire
+          });
+          break;
+
+        case 'email':
+          // Domains should be comma separated
+          var domains = [];
+          var domain = !data.isPublicApp ? $('#email-domain').is(':checked') : false;
+          var domainsString = !data.isPublicApp ? $('#email-domains').val().trim() : '';
+
+          if (domainsString) {
+            domains = domainsString.split(',').map(function(domain) {
+              return domain.trim();
+            });
+          }
+
+          var template = validation.email ? validation.email.template : defaultEmailSettings;
+
+          if (emailTemplateChanged) {
+            template = dataSource.definition.validation.email.template;
+          }
+
+          validation.email = Object.assign({}, validation.email, {
+            toColumn: result.data.columns.emailMatch,
+            matchColumn: result.data.columns.emailMatch,
+            template: template,
+            expire: expire,
+            domain: domain,
+            domains: domains
+          });
+          break;
+        default:
+          break;
+      }
+
+      // The API replaces the whole definition, so send back the rest of it too
+      var options = {
+        id: result.data.dataSourceId,
+        definition: Object.assign({}, definition, { validation: validation })
+      };
+
+      return Fliplet.DataSources.update(options);
+    })
     .then(function() {
       data.dataSourceQuery = result.data;
 
@@ -249,6 +299,7 @@ $('.show-email-provider').on('click', function() {
 
     if (dataSourceTemplate) {
       dataSource.definition.validation.email.template = result.data;
+      emailTemplateChanged = true;
     }
 
     Fliplet.Widget.autosize();
@@ -271,6 +322,12 @@ $('#email-domain').on('change', function() {
 // Preveting entering invalid values in the expiration input
 $('#expire-timeout').on('keydown', function(event) {
   return event.keyCode === 8 || /[0-9]+/.test(event.key);
+});
+
+$('#expire-timeout').on('input change', function() {
+  if (getExpireTimeout() !== null) {
+    toggleExpireTimeoutError(false);
+  }
 });
 
 // Open the billing section in the app settings overlay
